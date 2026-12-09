@@ -446,7 +446,7 @@ public:
     void OnAfterCast(Spell* spell) override
     { if (Eluna* e = SkyFireElunaFor(spell->GetCaster())) e->OnAfterCast(spell); }
     uint32 OnCheckCast(Spell* spell) override
-    { if (Eluna* e = SkyFireElunaFor(spell->GetCaster())) return e->OnCheckCast(spell); return 0; }
+    { if (Eluna* e = SkyFireElunaFor(spell->GetCaster())) return e->OnCheckCast(spell); return uint32(SpellCastResult::SPELL_CAST_OK); }
     void OnSpellCast(Spell* spell, bool skipCheck) override
     { if (Eluna* e = SkyFireElunaFor(spell->GetCaster())) e->OnSpellCast(spell, skipCheck); }
     void OnObjectAreaTargetSelect(Spell* spell, uint8 index, std::list<WorldObject*>& targets) override
