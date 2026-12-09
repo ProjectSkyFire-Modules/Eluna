@@ -1,701 +1,1084 @@
 /*
-* Copyright (C) 2010 - 2013 Eluna Lua Engine <http://emudevs.com/>
+* Copyright (C) 2010 - 2024 Eluna Lua Engine <https://elunaluaengine.github.io/>
 * This program is free software licensed under GPL version 3
-* Please see the included DOCS/LICENSE.TXT for more information
+* Please see the included DOCS/LICENSE.md for more information
 */
 
+#include "Hooks.h"
 #include "LuaEngine.h"
-#include "LuaFunctions.h"
-#include "Config.h"
-#include "HookMgr.h"
+#include "BindingMap.h"
+#include "ElunaCompat.h"
+#include "ElunaConfig.h"
+#include "ElunaEventMgr.h"
+#include "ElunaIncludes.h"
+#include "ElunaLoader.h"
+#include "ElunaTemplate.h"
+#include "ElunaUtility.h"
+#include "ElunaCreatureAI.h"
+#include "ElunaInstanceAI.h"
 
-#define TC_LOG_INFO SF_LOG_INFO
-#define TC_LOG_ERROR SF_LOG_ERROR
+extern "C"
+{
+// Base lua libraries
+#include "lua.h"
+#include "lualib.h"
+#include "lauxlib.h"
 
-#if PLATFORM == PLATFORM_UNIX
-#include <dirent.h>
-#include <sys/stat.h>
+// Additional lua libraries
+};
+
+extern void RegisterMethods(Eluna* E);
+
+void Eluna::_ReloadEluna()
+{
+    // Remove all timed events
+    eventMgr->SetAllEventStates(LUAEVENT_STATE_ERASE);
+
+#if defined ELUNA_TRINITY
+    // Cancel all pending async queries
+    GetQueryProcessor().CancelAll();
 #endif
 
-template<typename T> const char* GetTName() { return NULL; }
-template<> const char* GetTName<Object>() { return "Object"; }
-template<> const char* GetTName<WorldObject>() { return "WorldObject"; }
-template<> const char* GetTName<Unit>() { return "Unit"; }
-template<> const char* GetTName<Player>() { return "Player"; }
-template<> const char* GetTName<Creature>() { return "Creature"; }
-template<> const char* GetTName<GameObject>() { return "GameObject"; }
-template<> const char* GetTName<Vehicle>() { return "Vehicle"; }
-template<> const char* GetTName<Group>() { return "Group"; }
-template<> const char* GetTName<Guild>() { return "Guild"; }
-template<> const char* GetTName<QueryResult>() { return "QueryResult"; }
-template<> const char* GetTName<Aura>() { return "Aura"; }
-template<> const char* GetTName<WorldPacket>() { return "WorldPacket"; }
-template<> const char* GetTName<Item>() { return "Item"; }
-template<> const char* GetTName<Spell>() { return "Spell"; }
-template<> const char* GetTName<Quest>() { return "Quest"; }
-template<> const char* GetTName<Map>() { return "Map"; }
-template<> const char* GetTName<Corpse>() { return "Corpse"; }
-template<> const char* GetTName<Weather>() { return "Weather"; }
-template<> const char* GetTName<AuctionHouseObject>() { return "AuctionHouse"; }
+    // Close lua
+    CloseLua();
 
-void StartEluna(bool restart)
-{
-    if (restart)
-    {
-        sHookMgr->OnEngineRestart();
-        TC_LOG_INFO("server.loading", "[Eluna]: Restarting Lua Engine");
+    // Open new lua and libraries
+    OpenLua();
 
-        if (sEluna->L)
-        {
-            // Unregisters and stops all timed events
-            sEluna->m_EventMgr.RemoveEvents();
+    // Run scripts from loaded paths
+    RunScripts();
 
-            // Remove bindings
-            for (std::map<int, std::vector<int> >::iterator itr = sEluna->ServerEventBindings.begin(); itr != sEluna->ServerEventBindings.end(); ++itr)
-            {
-                for (std::vector<int>::const_iterator it = itr->second.begin(); it != itr->second.end(); ++it)
-                    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, (*it));
-                itr->second.clear();
-            }
-
-            for (std::map<int, std::vector<int> >::iterator itr = sEluna->PlayerEventBindings.begin(); itr != sEluna->PlayerEventBindings.end(); ++itr)
-            {
-                for (std::vector<int>::const_iterator it = itr->second.begin(); it != itr->second.end(); ++it)
-                    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, (*it));
-                itr->second.clear();
-            }
-
-            for (std::map<int, std::vector<int> >::iterator itr = sEluna->VehicleEventBindings.begin(); itr != sEluna->VehicleEventBindings.end(); ++itr)
-            {
-                for (std::vector<int>::const_iterator it = itr->second.begin(); it != itr->second.end(); ++it)
-                    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, (*it));
-                itr->second.clear();
-            }
-
-            for (std::map<int, std::vector<int> >::iterator itr = sEluna->GuildEventBindings.begin(); itr != sEluna->GuildEventBindings.end(); ++itr)
-            {
-                for (std::vector<int>::const_iterator it = itr->second.begin(); it != itr->second.end(); ++it)
-                    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, (*it));
-                itr->second.clear();
-            }
-
-            for (std::map<int, std::vector<int> >::iterator itr = sEluna->GroupEventBindings.begin(); itr != sEluna->GroupEventBindings.end(); ++itr)
-            {
-                for (std::vector<int>::const_iterator it = itr->second.begin(); it != itr->second.end(); ++it)
-                    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, (*it));
-                itr->second.clear();
-            }
-            sEluna->CreatureEventBindings->Clear();
-            sEluna->CreatureGossipBindings->Clear();
-            sEluna->GameObjectEventBindings->Clear();
-            sEluna->GameObjectGossipBindings->Clear();
-            sEluna->ItemEventBindings->Clear();
-            sEluna->ItemGossipBindings->Clear();
-            sEluna->playerGossipBindings->Clear();
-
-            lua_close(sEluna->L);
-        }
-    }
-
-    sEluna->L = luaL_newstate();
-    TC_LOG_INFO("server.loading", "");
-    TC_LOG_INFO("server.loading", "[Eluna]: Lua Engine loaded.");
-    TC_LOG_INFO("server.loading", "");
-
-    std::string lua_folderpath = sConfigMgr->GetStringDefault("Eluna.ScriptPath", "lua_scripts");
-
-    LoadedScripts loadedScripts;
-    sEluna->LoadDirectory(lua_folderpath.c_str(), &loadedScripts);
-    luaL_openlibs(sEluna->L);
-    // Register functions here
-    RegisterFunctions(sEluna->L);
-
-    uint32 count = 0;
-    char filename[200];
-    for (std::set<std::string>::const_iterator itr = loadedScripts.begin(); itr !=  loadedScripts.end(); ++itr)
-    {
-        strcpy(filename, itr->c_str());
-        if (luaL_loadfile(sEluna->L, filename) != 0)
-        {
-            TC_LOG_INFO("server.loading", "[Eluna]: Error loading file `%s`.", itr->c_str());
-            sEluna->report(sEluna->L);
-        }
-        else
-        {
-            int err = lua_pcall(sEluna->L, 0, 0, 0);
-            if (err != 0 && err == LUA_ERRRUN)
-            {
-                TC_LOG_INFO("server.loading", "[Eluna]: Error loading file `%s`.", itr->c_str());
-                sEluna->report(sEluna->L);
-            }
-        }
-        ++count;
-    }
-
-
-    TC_LOG_INFO("server.loading", "[Eluna]: Loaded %u Lua scripts..", count);
-    TC_LOG_INFO("server.loading", "");
+    reload = false;
 }
 
-Eluna* Eluna::instance()
+Eluna::Eluna(Map* map) :
+event_level(0),
+push_counter(0),
+boundMap(map),
+L(NULL)
 {
-    static Eluna instance;
-    return &instance;
-}
+    OpenLua();
+    eventMgr = std::make_unique<EventMgr>(this);
 
-// Loads lua scripts from given directory
-void Eluna::LoadDirectory(const char* Dirname, LoadedScripts* lscr)
-{
-#ifdef WIN32
-    HANDLE hFile;
-    WIN32_FIND_DATA FindData;
-    memset(&FindData, 0, sizeof(FindData));
-    char SearchName[MAX_PATH];
-
-    strcpy(SearchName, Dirname);
-    strcat(SearchName, "\\*.*");
-
-    hFile = FindFirstFile(SearchName, &FindData);
-    if (hFile == INVALID_HANDLE_VALUE)
-    {
-        //TC_LOG_ERROR("server.loading", "[Eluna]: Error No `lua_scripts` directory found! Creating a 'lua_scripts' directory.");
-        CreateDirectory("lua_scripts", NULL);
-        return;
-    }
-
-    FindNextFile(hFile, &FindData);
-    while (FindNextFile(hFile, &FindData))
-    {
-        if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-        {
-            strcpy(SearchName, Dirname);
-            strcat(SearchName, "\\");
-            strcat(SearchName, FindData.cFileName);
-            LoadDirectory(SearchName, lscr);
-        }
-        else
-        {
-            std::string fname = Dirname;
-            fname += "\\";
-            fname += FindData.cFileName;
-            size_t len = strlen(fname.c_str());
-            int i = 0;
-            char ext[MAX_PATH];
-            while (len > 0)
-            {
-                ext[i++] = fname[--len];
-                if (fname[len] == '.')
-                    break;
-            }
-            ext[i++] = '\0';
-            if (!_stricmp(ext, "aul."))
-            {
-                //TC_LOG_DEBUG("server.loading", "[Eluna]: Load File: %s", fname.c_str());
-                lscr->insert(fname);
-            }
-        }
-    }
-    FindClose(hFile);
-#else
-    const char* dir = strrchr(Dirname, '/');
-    if (strcmp(Dirname, "..") == 0 || strcmp(Dirname, ".") == 0)
-        return;
-
-    if (dir && (strcmp(dir, "/..") == 0 || strcmp(dir, "/.") == 0 || strcmp(dir, "/.svn") == 0))
-        return;
-
-    struct dirent** list;
-    int fileCount = scandir(Dirname, &list, 0, 0);
-
-    if (fileCount <= 0 || !list)
-        return;
-
-    struct stat attributes;
-    bool error;
-    while (fileCount--)
-    {
-        char _path[200];
-        sprintf(_path, "%s/%s", Dirname, list[fileCount]->d_name);
-        if (stat(_path, &attributes) == -1)
-        {
-            error = true;
-            TC_LOG_ERROR("server.loading", "[Eluna]: Error opening `%s`", _path);
-        }
-        else
-            error = false;
-
-        if (!error && S_ISDIR(attributes.st_mode))
-            LoadDirectory((char*)_path, lscr);
-        else
-        {
-            char* ext = strrchr(list[fileCount]->d_name, '.');
-            if (ext && !strcmp(ext, ".lua"))
-                lscr->insert(_path);
-        }
-        free(list[fileCount]);
-    }
-    free(list);
-#endif
-}
-
-void Eluna::Initialize()
-{
-    if (!L)
-        StartEluna(false);
-}
-
-void Eluna::report(lua_State* L)
-{
-    const char* msg = lua_tostring(L, -1);
-    while (msg)
-    {
-        lua_pop(L, -1);
-        printf("\t%s\n",msg);
-        msg = lua_tostring(L, -1);
-    }
-}
-
-void Eluna::BeginCall(int fReference)
-{
-    lua_settop(L, 0); // stack should be empty
-    lua_rawgeti(L, LUA_REGISTRYINDEX, (fReference));
-}
-
-bool Eluna::ExecuteCall(uint8 params, uint8 res)
-{
-    bool ret = true;
-    int top = lua_gettop(L);
-
-    if (lua_type(L, top - params) == LUA_TFUNCTION) // is function
-    {
-        if (lua_pcall(L, params, res, 0))
-        {
-            report(L);
-            ret = false;
-        }
-    }
+    // if the script cache is ready, run scripts, otherwise flag state for reload
+    if (sElunaLoader->GetCacheState() == SCRIPT_CACHE_READY)
+        RunScripts();
     else
-    {
-        ret = false;
-        if (params > 0)
-        {
-            for (int i = top; i >= (top - params); i--)
-            {
-                if (!lua_isnone(L, i))
-                    lua_remove(L, i);
-            }
-        }
-    }
-    return ret;
+        reload = true;
 }
 
-void Eluna::EndCall(uint8 res)
+Eluna::~Eluna()
 {
-    for (int i = res; i > 0; i--)
-    {
-        if (!lua_isnone(L, res))
-            lua_remove(L, res);
-    }
+    CloseLua();
 }
 
-/* Pushes */
-void Eluna::Push(lua_State* L)
+void Eluna::CloseLua()
+{
+    OnLuaStateClose();
+
+    DestroyBindStores();
+
+    // Must close lua state after deleting stores and mgr
+    if (L)
+        lua_close(L);
+    L = NULL;
+
+    instanceDataRefs.clear();
+    continentDataRefs.clear();
+}
+
+static int PrecompiledLoader(lua_State* L)
+{
+    const char* modname = lua_tostring(L, 1);
+    if (modname == NULL)
+        return 0;
+
+    const std::vector<LuaScript>& scripts = sElunaLoader->GetLuaScripts();
+
+    auto it = std::find_if(scripts.begin(), scripts.end(), [modname](const LuaScript& script) { return script.filename == modname; });
+    if (it == scripts.end()) {
+        lua_pushfstring(L, "\n\tno precompiled script '%s' found", modname);
+        return 1;
+    }
+    if (luaL_loadbuffer(L, reinterpret_cast<const char*>(&it->bytecode[0]), it->bytecode.size(), it->filename.c_str()))
+    {
+        // Stack: modname, errmsg
+        return lua_error(L);
+    }
+    // Stack: modname, filefunction
+    lua_pushstring(L, it->filepath.c_str());
+    // Stack: modname, filefunction, modpath
+    return 2;
+}
+
+void Eluna::OpenLua()
+{
+    L = luaL_newstate();
+
+    lua_pushlightuserdata(L, this);
+    lua_setfield(L, LUA_REGISTRYINDEX, ELUNA_STATE_PTR);
+
+    CreateBindStores();
+
+    // open base lua libraries
+    luaL_openlibs(L);
+
+    // Register methods and functions
+    RegisterMethods(this);
+
+    // Register event ID lookup table
+    RegisterHookGlobals(L);
+
+    // get require paths
+    const std::string& requirepath = sElunaLoader->GetRequirePath();
+    const std::string& requirecpath = sElunaLoader->GetRequireCPath();
+
+    // Set lua require folder paths (scripts folder structure)
+    lua_getglobal(L, "package");
+    lua_pushstring(L, requirepath.c_str());
+    lua_setfield(L, -2, "path");
+    lua_pushstring(L, requirecpath.c_str());
+    lua_setfield(L, -2, "cpath");
+    // Set package.loaders loader for precompiled scripts
+    lua_getfield(L, -1, "loaders");
+    if (lua_isnil(L, -1)) {
+        // Lua 5.2+ uses searchers instead of loaders
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "searchers");
+    }
+    // insert the new loader to the loaders table by shifting other elements down by one
+    const int newLoaderIndex = 1;
+    for (int i = lua_rawlen(L, -1); i >= newLoaderIndex; --i) {
+        lua_rawgeti(L, -1, i);
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_pushcfunction(L, &PrecompiledLoader);
+    lua_rawseti(L, -2, newLoaderIndex);
+    lua_pop(L, 2); // pop loaders/searchers table, pop package table
+}
+
+void Eluna::CreateBindStores()
+{
+    DestroyBindStores();
+
+    CreateBinding<EventKey<Hooks::ServerEvents>>(Hooks::REGTYPE_SERVER);
+    CreateBinding<EventKey<Hooks::PlayerEvents>>(Hooks::REGTYPE_PLAYER);
+    CreateBinding<EventKey<Hooks::GuildEvents>>(Hooks::REGTYPE_GUILD);
+    CreateBinding<EventKey<Hooks::GroupEvents>>(Hooks::REGTYPE_GROUP);
+    CreateBinding<EventKey<Hooks::VehicleEvents>>(Hooks::REGTYPE_VEHICLE);
+    CreateBinding<EventKey<Hooks::BGEvents>>(Hooks::REGTYPE_BG);
+
+    CreateBinding<EntryKey<Hooks::PacketEvents>>(Hooks::REGTYPE_PACKET);
+    CreateBinding<EntryKey<Hooks::CreatureEvents>>(Hooks::REGTYPE_CREATURE);
+    CreateBinding<EntryKey<Hooks::GossipEvents>>(Hooks::REGTYPE_CREATURE_GOSSIP);
+    CreateBinding<EntryKey<Hooks::GameObjectEvents>>(Hooks::REGTYPE_GAMEOBJECT);
+    CreateBinding<EntryKey<Hooks::GossipEvents>>(Hooks::REGTYPE_GAMEOBJECT_GOSSIP);
+    CreateBinding<EntryKey<Hooks::SpellEvents>>(Hooks::REGTYPE_SPELL);
+    CreateBinding<EntryKey<Hooks::ItemEvents>>(Hooks::REGTYPE_ITEM);
+    CreateBinding<EntryKey<Hooks::GossipEvents>>(Hooks::REGTYPE_ITEM_GOSSIP);
+    CreateBinding<EntryKey<Hooks::GossipEvents>>(Hooks::REGTYPE_PLAYER_GOSSIP);
+    CreateBinding<EntryKey<Hooks::InstanceEvents>>(Hooks::REGTYPE_MAP);
+    CreateBinding<EntryKey<Hooks::InstanceEvents>>(Hooks::REGTYPE_INSTANCE);
+
+    CreateBinding<UniqueObjectKey<Hooks::CreatureEvents>>(Hooks::REGTYPE_CREATURE_UNIQUE);
+}
+
+void Eluna::DestroyBindStores()
+{
+    for (auto& binding : bindingMaps)
+        binding.reset();
+}
+
+void Eluna::RegisterHookGlobals(lua_State* _L)
+{
+    lua_newtable(_L);
+    auto const& [hookData, hookCount] = Hooks::getHooks();
+    for (size_t i = 0; i < hookCount; ++i) {
+        const HookStorage& hs = hookData[i];
+
+        lua_newtable(_L); // subtable for category
+
+        for (size_t j = 0; j < hs.eventCount; ++j)
+        {
+            lua_pushinteger(_L, hs.events[j].id);
+            lua_setfield(_L, -2, hs.events[j].name);
+        }
+
+        lua_setfield(_L, -2, hs.category); // events[category] = subtable
+    }
+    lua_setglobal(_L, "events");
+}
+
+void Eluna::RunScripts()
+{
+    int32 const boundMapId = GetBoundMapId();
+    uint32 const boundInstanceId = GetBoundInstanceId();
+    ELUNA_LOG_DEBUG("[Eluna]: Running scripts for state: %i, instance: %u", boundMapId, boundInstanceId);
+
+    uint32 oldMSTime = ElunaUtil::GetCurrTime();
+    uint32 count = 0;
+
+    std::unordered_map<std::string, std::string> loaded; // filename, path
+
+    lua_getglobal(L, "require");
+    // Stack: require
+
+    const std::vector<LuaScript>& scripts = sElunaLoader->GetLuaScripts();
+
+    for (auto it = scripts.begin(); it != scripts.end(); ++it)
+    {
+        // check that the script file is either global or meant to be loaded for this map
+        if (it->mapId != -1 && it->mapId != boundMapId)
+        {
+            ELUNA_LOG_DEBUG("[Eluna]: `%s` is tagged %i and will not load for map: %i", it->filename.c_str(), it->mapId, boundMapId);
+            continue;
+        }
+
+        // Check that no duplicate names exist
+        if (loaded.find(it->filename) != loaded.end())
+        {
+            ELUNA_LOG_ERROR("[Eluna]: Error loading `%s`. File with same name already loaded from `%s`, rename either file", it->filepath.c_str(), loaded[it->filename].c_str());
+            continue;
+        }
+        loaded[it->filename] = it->filepath;
+
+        // We call require on the filename to load the script
+        // A custom loader is used to load the script from the combined_scripts table
+        // The loader is set up in Eluna::OpenLua
+        lua_pushvalue(L, -1); // Stack: require, require
+        lua_pushstring(L, it->filename.c_str()); // Stack: require, require, filename
+        if (ExecuteCall(1, 0))
+        {
+            // Successfully called require on the script
+            ELUNA_LOG_DEBUG("[Eluna]: Successfully loaded `%s`", it->filepath.c_str());
+            ++count;
+            continue;
+        }
+        // Stack: require
+    }
+    // Stack: require
+    lua_pop(L, 1);
+    ELUNA_LOG_INFO("[Eluna]: Executed %u Lua scripts in %u ms for map: %i, instance: %u", count, ElunaUtil::GetTimeDiff(oldMSTime), boundMapId, boundInstanceId);
+
+    OnLuaStateOpen();
+}
+
+#if !defined TRACKABLE_PTR_NAMESPACE
+void Eluna::InvalidateObjects()
+{
+    ++callstackid;
+    ASSERT(callstackid && "Callstackid overflow");
+}
+#endif
+
+void Eluna::Report(lua_State* _L)
+{
+    const char* msg = lua_tostring(_L, -1);
+    ELUNA_LOG_ERROR("%s", msg);
+    lua_pop(_L, 1);
+}
+
+// Borrowed from http://stackoverflow.com/questions/12256455/print-stacktrace-from-c-code-with-embedded-lua
+int Eluna::StackTrace(lua_State* _L)
+{
+    // Stack: errmsg
+    if (!lua_isstring(_L, -1))  /* 'message' not a string? */
+        return 1;  /* keep it intact */
+    // Stack: errmsg, debug
+    lua_getglobal(_L, "debug");
+    if (!lua_istable(_L, -1))
+    {
+        lua_pop(_L, 1);
+        return 1;
+    }
+    // Stack: errmsg, debug, traceback
+    lua_getfield(_L, -1, "traceback");
+    if (!lua_isfunction(_L, -1))
+    {
+        lua_pop(_L, 2);
+        return 1;
+    }
+    lua_pushvalue(_L, -3);  /* pass error message */
+    lua_pushinteger(_L, 1);  /* skip this function and traceback */
+    // Stack: errmsg, debug, traceback, errmsg, 2
+    lua_call(_L, 2, 1);  /* call debug.traceback */
+
+    // dirty stack?
+    // Stack: errmsg, debug, tracemsg
+    return 1;
+}
+
+bool Eluna::ExecuteCall(int params, int res)
+{
+    int top = lua_gettop(L);
+    int base = top - params;
+
+    // Expected: function, [parameters]
+    ASSERT(base > 0);
+
+    // Check function type
+    if (!lua_isfunction(L, base))
+    {
+        ELUNA_LOG_ERROR("[Eluna]: Cannot execute call: registered value is %s, not a function.", luaL_tolstring(L, base, NULL));
+        ASSERT(false); // stack probably corrupt
+    }
+
+    bool usetrace = sElunaConfig->GetConfig(CONFIG_ELUNA_TRACEBACK);
+    if (usetrace)
+    {
+        lua_pushcfunction(L, &StackTrace);
+        // Stack: function, [parameters], traceback
+        lua_insert(L, base);
+        // Stack: traceback, function, [parameters]
+    }
+
+    // Objects are invalidated when event_level hits 0
+    ++event_level;
+    int result = lua_pcall(L, params, res, usetrace ? base : 0);
+    --event_level;
+
+    if (usetrace)
+    {
+        // Stack: traceback, [results or errmsg]
+        lua_remove(L, base);
+    }
+    // Stack: [results or errmsg]
+
+    // lua_pcall returns 0 on success.
+    // On error print the error and push nils for expected amount of returned values
+    if (result)
+    {
+        // Stack: errmsg
+        Report(L);
+
+        // Force garbage collect
+        lua_gc(L, LUA_GCCOLLECT, 0);
+
+        // Push nils for expected amount of results
+        for (int i = 0; i < res; ++i)
+            lua_pushnil(L);
+        // Stack: [nils]
+        return false;
+    }
+
+    // Stack: [results]
+    return true;
+}
+
+void Eluna::Push()
 {
     lua_pushnil(L);
 }
-
-void Eluna::Push(lua_State* L, uint64 l)
+void Eluna::Push(const long long l)
 {
-    std::ostringstream ss;
-    ss << "0x" << std::hex << l;
-    sEluna->Push(L, ss.str());
+    // pushing pointer to local is fine, a copy of value will be stored, not pointer itself
+    ElunaTemplate<long long>::Push(this, &l);
 }
-
-void Eluna::Push(lua_State* L, int64 l)
+void Eluna::Push(const unsigned long long l)
 {
-    std::ostringstream ss;
-    if (l < 0)
-        ss << "-0x" << std::hex << -l;
-    else
-        ss << "0x" << std::hex << l;
-    sEluna->Push(L, ss.str());
+    // pushing pointer to local is fine, a copy of value will be stored, not pointer itself
+    ElunaTemplate<unsigned long long>::Push(this, &l);
 }
-
-void Eluna::Push(lua_State* L, uint32 u)
+void Eluna::Push(const long l)
 {
-    lua_pushunsigned(L, u);
+    Push(static_cast<long long>(l));
 }
-
-void Eluna::Push(lua_State* L, int32 i)
+void Eluna::Push(const unsigned long l)
+{
+    Push(static_cast<unsigned long long>(l));
+}
+void Eluna::Push(const int i)
 {
     lua_pushinteger(L, i);
 }
-
-void Eluna::Push(lua_State* L, double d)
+void Eluna::Push(const unsigned int u)
+{
+    lua_pushunsigned(L, u);
+}
+void Eluna::Push(const double d)
 {
     lua_pushnumber(L, d);
 }
-
-void Eluna::Push(lua_State* L, float f)
+void Eluna::Push(const float f)
 {
     lua_pushnumber(L, f);
 }
-
-void Eluna::Push(lua_State* L, bool b)
+void Eluna::Push(const bool b)
 {
     lua_pushboolean(L, b);
 }
-
-void Eluna::Push(lua_State* L, std::string str)
+void Eluna::Push(const std::string& str)
 {
     lua_pushstring(L, str.c_str());
 }
-
-void Eluna::Push(lua_State* L, const char* str)
+void Eluna::Push(const char* str)
 {
     lua_pushstring(L, str);
 }
-
-Object* Eluna::CHECK_OBJECT(lua_State* L, int narg)
+void Eluna::Push(Pet const* pet)
 {
-    return ElunaTemplate<Object>::check(L, narg);
+    Push<Creature>(pet);
 }
-
-WorldObject* Eluna::CHECK_WORLDOBJECT(lua_State* L, int narg)
+void Eluna::Push(TempSummon const* summon)
 {
-    return ElunaTemplate<WorldObject>::check(L, narg);
+    Push<Creature>(summon);
 }
-
-Unit* Eluna::CHECK_UNIT(lua_State* L, int narg)
+void Eluna::Push(Unit const* unit)
 {
-    WorldObject* obj = CHECK_WORLDOBJECT(L, narg);
+    if (!unit)
+    {
+        Push();
+        return;
+    }
+    switch (unit->GetTypeId())
+    {
+        case TYPEID_UNIT:
+            Push(unit->ToCreature());
+            break;
+        case TYPEID_PLAYER:
+            Push(unit->ToPlayer());
+            break;
+        default:
+            ElunaTemplate<Unit>::Push(this, unit);
+    }
+}
+void Eluna::Push(WorldObject const* obj)
+{
     if (!obj)
-        return NULL;
-    return obj->ToUnit();
+    {
+        Push();
+        return;
+    }
+    switch (obj->GetTypeId())
+    {
+        case TYPEID_UNIT:
+            Push(obj->ToCreature());
+            break;
+        case TYPEID_PLAYER:
+            Push(obj->ToPlayer());
+            break;
+        case TYPEID_GAMEOBJECT:
+            Push(obj->ToGameObject());
+            break;
+        case TYPEID_CORPSE:
+            Push(obj->ToCorpse());
+            break;
+        default:
+            ElunaTemplate<WorldObject>::Push(this, obj);
+    }
 }
-
-Player* Eluna::CHECK_PLAYER(lua_State* L, int narg)
+void Eluna::Push(Object const* obj)
 {
-    WorldObject* obj = CHECK_WORLDOBJECT(L, narg);
     if (!obj)
-        return NULL;
-    return obj->ToPlayer();
+    {
+        Push();
+        return;
+    }
+    switch (obj->GetTypeId())
+    {
+        case TYPEID_UNIT:
+            Push(obj->ToCreature());
+            break;
+        case TYPEID_PLAYER:
+            Push(obj->ToPlayer());
+            break;
+        case TYPEID_GAMEOBJECT:
+            Push(obj->ToGameObject());
+            break;
+        case TYPEID_CORPSE:
+            Push(obj->ToCorpse());
+            break;
+        default:
+            ElunaTemplate<Object>::Push(this, obj);
+    }
+}
+void Eluna::Push(ElunaGuid const guid)
+{
+    // pushing pointer to local is fine, a copy of value will be stored, not pointer itself
+    ElunaTemplate<ElunaGuid>::Push(this, &guid);
 }
 
-Creature* Eluna::CHECK_CREATURE(lua_State* L, int narg)
+static int CheckIntegerRange(lua_State* luastate, int narg, int min, int max)
 {
-    WorldObject* obj = CHECK_WORLDOBJECT(L, narg);
+    double value = luaL_checknumber(luastate, narg);
+    char error_buffer[64];
+
+    if (value > max)
+    {
+        snprintf(error_buffer, 64, "value must be less than or equal to %i", max);
+        return luaL_argerror(luastate, narg, error_buffer);
+    }
+
+    if (value < min)
+    {
+        snprintf(error_buffer, 64, "value must be greater than or equal to %i", min);
+        return luaL_argerror(luastate, narg, error_buffer);
+    }
+
+    return static_cast<int>(value);
+}
+
+static unsigned int CheckUnsignedRange(lua_State* luastate, int narg, unsigned int max)
+{
+    double value = luaL_checknumber(luastate, narg);
+
+    if (value < 0)
+        return luaL_argerror(luastate, narg, "value must be greater than or equal to 0");
+
+    if (value > max)
+    {
+        char error_buffer[64];
+        snprintf(error_buffer, 64, "value must be less than or equal to %u", max);
+        return luaL_argerror(luastate, narg, error_buffer);
+    }
+
+    return static_cast<unsigned int>(value);
+}
+
+template<> bool Eluna::CHECKVAL<bool>(int narg)
+{
+    return lua_toboolean(L, narg) != 0;
+}
+template<> float Eluna::CHECKVAL<float>(int narg)
+{
+    return static_cast<float>(luaL_checknumber(L, narg));
+}
+template<> double Eluna::CHECKVAL<double>(int narg)
+{
+    return luaL_checknumber(L, narg);
+}
+template<> signed char Eluna::CHECKVAL<signed char>(int narg)
+{
+    return CheckIntegerRange(L, narg, SCHAR_MIN, SCHAR_MAX);
+}
+template<> unsigned char Eluna::CHECKVAL<unsigned char>(int narg)
+{
+    return CheckUnsignedRange(L, narg, UCHAR_MAX);
+}
+template<> short Eluna::CHECKVAL<short>(int narg)
+{
+    return CheckIntegerRange(L, narg, SHRT_MIN, SHRT_MAX);
+}
+template<> unsigned short Eluna::CHECKVAL<unsigned short>(int narg)
+{
+    return CheckUnsignedRange(L, narg, USHRT_MAX);
+}
+template<> int Eluna::CHECKVAL<int>(int narg)
+{
+    return CheckIntegerRange(L, narg, INT_MIN, INT_MAX);
+}
+template<> unsigned int Eluna::CHECKVAL<unsigned int>(int narg)
+{
+    return CheckUnsignedRange(L, narg, UINT_MAX);
+}
+template<> const char* Eluna::CHECKVAL<const char*>(int narg)
+{
+    return luaL_checkstring(L, narg);
+}
+template<> std::string Eluna::CHECKVAL<std::string>(int narg)
+{
+    return luaL_checkstring(L, narg);
+}
+template<> long long Eluna::CHECKVAL<long long>(int narg)
+{
+    if (lua_isnumber(L, narg))
+        return static_cast<long long>(CHECKVAL<double>(narg));
+    return *(Eluna::CHECKOBJ<long long>(narg, true));
+}
+template<> unsigned long long Eluna::CHECKVAL<unsigned long long>(int narg)
+{
+    if (lua_isnumber(L, narg))
+        return static_cast<unsigned long long>(CHECKVAL<uint32>(narg));
+    return *(Eluna::CHECKOBJ<unsigned long long>(narg, true));
+}
+template<> long Eluna::CHECKVAL<long>(int narg)
+{
+    return static_cast<long>(CHECKVAL<long long>(narg));
+}
+template<> unsigned long Eluna::CHECKVAL<unsigned long>(int narg)
+{
+    return static_cast<unsigned long>(CHECKVAL<unsigned long long>(narg));
+}
+template<> ElunaGuid Eluna::CHECKVAL<ElunaGuid>(int narg)
+{
+    ElunaGuid* guid = CHECKOBJ<ElunaGuid>(narg, true);
+    return guid ? *guid : ElunaGuid();
+}
+
+template<> Object* Eluna::CHECKOBJ<Object>(int narg, bool error)
+{
+    Object* obj = CHECKOBJ<WorldObject>(narg, false);
     if (!obj)
-        return NULL;
-    return obj->ToCreature();
-}
-
-GameObject* Eluna::CHECK_GAMEOBJECT(lua_State* L, int narg)
-{
-    WorldObject* obj = CHECK_WORLDOBJECT(L, narg);
+        obj = CHECKOBJ<Item>(narg, false);
     if (!obj)
-        return NULL;
-    return obj->ToGameObject();
+        obj = ElunaTemplate<Object>::Check(this, narg, error);
+    return obj;
 }
-
-Corpse* Eluna::CHECK_CORPSE(lua_State* L, int narg)
+template<> WorldObject* Eluna::CHECKOBJ<WorldObject>(int narg, bool error)
 {
-    WorldObject* obj = CHECK_WORLDOBJECT(L, narg);
+    WorldObject* obj = CHECKOBJ<Unit>(narg, false);
     if (!obj)
+        obj = CHECKOBJ<GameObject>(narg, false);
+    if (!obj)
+        obj = CHECKOBJ<Corpse>(narg, false);
+    if (!obj)
+        obj = ElunaTemplate<WorldObject>::Check(this, narg, error);
+    return obj;
+}
+template<> Unit* Eluna::CHECKOBJ<Unit>(int narg, bool error)
+{
+    Unit* obj = CHECKOBJ<Player>(narg, false);
+    if (!obj)
+        obj = CHECKOBJ<Creature>(narg, false);
+    if (!obj)
+        obj = ElunaTemplate<Unit>::Check(this, narg, error);
+    return obj;
+}
+
+template<> ElunaObject* Eluna::CHECKOBJ<ElunaObject>(int narg, bool error)
+{
+    return CHECKTYPE(narg, NULL, error);
+}
+
+ElunaObject* Eluna::CHECKTYPE(int narg, const char* tname, bool error)
+{
+    if (lua_islightuserdata(L, narg))
+    {
+        if (error)
+            luaL_argerror(L, narg, "bad argument : userdata expected, got lightuserdata");
         return NULL;
-    return obj->ToCorpse();
+    }
+
+    ElunaObject* elunaObject = static_cast<ElunaObject*>(lua_touserdata(L, narg));
+
+    if (!elunaObject || (tname && elunaObject->GetTypeName() != tname))
+    {
+        if (error)
+        {
+            char buff[256];
+            snprintf(buff, 256, "bad argument : %s expected, got %s", tname ? tname : "ElunaObject", elunaObject ? elunaObject->GetTypeName() : luaL_typename(L, narg));
+            luaL_argerror(L, narg, buff);
+        }
+        return NULL;
+    }
+    return elunaObject;
 }
 
-Vehicle* Eluna::CHECK_VEHICLE(lua_State* L, int narg)
+template<typename K>
+static int cancelBinding(lua_State* L)
 {
-    return ElunaTemplate<Vehicle>::check(L, narg);
+    Eluna* E = Eluna::GetEluna(L);
+
+    uint64 bindingID = E->CHECKVAL<uint64>(lua_upvalueindex(1));
+
+    BindingMap<K>* bindings = (BindingMap<K>*)lua_touserdata(L, lua_upvalueindex(2));
+    ASSERT(bindings != NULL);
+
+    bindings->Remove(bindingID);
+
+    return 0;
 }
 
-WorldPacket* Eluna::CHECK_PACKET(lua_State* L, int narg)
+template<typename K>
+static void createCancelCallback(Eluna* e, uint64 bindingID, BindingMap<K>* bindings)
 {
-    return ElunaTemplate<WorldPacket>::check(L, narg);
+    e->Push(bindingID);
+    lua_pushlightuserdata(e->L, bindings);
+    // Stack: bindingID, bindings
+
+    lua_pushcclosure(e->L, &cancelBinding<K>, 2);
+    // Stack: cancel_callback
 }
 
-Quest* Eluna::CHECK_QUEST(lua_State* L, int narg)
+template<typename K>
+int RegisterBasicBinding(Eluna* e, std::underlying_type_t<Hooks::RegisterTypes> regtype, uint32 event_id, int functionRef, uint32 shots)
 {
-    return ElunaTemplate<Quest>::check(L, narg);
+    typedef EventKey<K> Key;
+    auto binding = e->GetBinding<Key>(regtype);
+    auto key = Key(static_cast<K>(event_id));
+    uint64 bindingID = binding->Insert(key, functionRef, shots);
+    createCancelCallback(e, bindingID, binding);
+    return 1; // Stack: callback
 }
 
-Spell* Eluna::CHECK_SPELL(lua_State* L, int narg)
+template<typename K>
+int RegisterEntryBinding(Eluna* e, std::underlying_type_t<Hooks::RegisterTypes> regtype, uint32 entry, uint32 event_id, int functionRef, uint32 shots)
 {
-    return ElunaTemplate<Spell>::check(L, narg);
+    typedef EntryKey<K> Key;
+    auto binding = e->GetBinding<Key>(regtype);
+    auto key = Key(static_cast<K>(event_id), entry);
+    uint64 bindingID = binding->Insert(key, functionRef, shots);
+    createCancelCallback(e, bindingID, binding);
+    return 1; // Stack: callback
 }
 
-uint64 Eluna::CHECK_ULONG(lua_State* L, int narg)
+template<typename K>
+int RegisterUniqueBinding(Eluna* e, std::underlying_type_t<Hooks::RegisterTypes> regtype, ElunaGuid guid, uint32 instanceId, uint32 event_id, int functionRef, uint32 shots)
 {
-    const char* c_str = luaL_optstring(L, narg, "0x0");
-    return strtoul(c_str, NULL, 0);
-}
-
-int64 Eluna::CHECK_LONG(lua_State* L, int narg)
-{
-    const char* c_str = luaL_optstring(L, narg, "0x0");
-    return strtol(c_str, NULL, 0);
-}
-
-Item* Eluna::CHECK_ITEM(lua_State* L, int narg)
-{
-    return ElunaTemplate<Item>::check(L, narg);
+    typedef UniqueObjectKey<K> Key;
+    auto binding = e->GetBinding<Key>(regtype);
+    auto key = Key(static_cast<K>(event_id), guid, instanceId);
+    uint64 bindingID = binding->Insert(key, functionRef, shots);
+    createCancelCallback(e, bindingID, binding);
+    return 1; // Stack: callback
 }
 
 // Saves the function reference ID given to the register type's store for given entry under the given event
-void Eluna::Register(uint8 regtype, uint32 id, uint32 evt, int functionRef)
+int Eluna::Register(std::underlying_type_t<Hooks::RegisterTypes> regtype, uint32 entry, ElunaGuid guid, uint32 instanceId, uint32 event_id, int functionRef, uint32 shots)
 {
     switch (regtype)
     {
-        case REGTYPE_SERVER:
-            if (evt < SERVER_EVENT_COUNT)
-            {
-                ServerEventBindings[evt].push_back(functionRef);
-                return;
-            }
+        case Hooks::REGTYPE_SERVER:
+            if (event_id < Hooks::SERVER_EVENT_COUNT)
+                return RegisterBasicBinding<Hooks::ServerEvents>(this, regtype, event_id, functionRef, shots);
             break;
 
-        case REGTYPE_PLAYER:
-            if (evt < PLAYER_EVENT_COUNT)
-            {
-                PlayerEventBindings[evt].push_back(functionRef);
-                return;
-            }
+        case Hooks::REGTYPE_PLAYER:
+            if (event_id < Hooks::PLAYER_EVENT_COUNT)
+                return RegisterBasicBinding<Hooks::PlayerEvents>(this, regtype, event_id, functionRef, shots);
             break;
 
-        case REGTYPE_VEHICLE:
-            if (evt < VEHICLE_EVENT_COUNT)
-            {
-                VehicleEventBindings[evt].push_back(functionRef);
-                return;
-            }
+        case Hooks::REGTYPE_GUILD:
+            if (event_id < Hooks::GUILD_EVENT_COUNT)
+                return RegisterBasicBinding<Hooks::GuildEvents>(this, regtype, event_id, functionRef, shots);
             break;
 
-        case REGTYPE_GUILD:
-            if (evt < GUILD_EVENT_COUNT)
-            {
-                GuildEventBindings[evt].push_back(functionRef);
-                return;
-            }
+        case Hooks::REGTYPE_GROUP:
+            if (event_id < Hooks::GROUP_EVENT_COUNT)
+                return RegisterBasicBinding<Hooks::GroupEvents>(this, regtype, event_id, functionRef, shots);
             break;
 
-        case REGTYPE_GROUP:
-            if (evt < GROUP_EVENT_COUNT)
-            {
-                GroupEventBindings[evt].push_back(functionRef);
-                return;
-            }
+        case Hooks::REGTYPE_VEHICLE:
+            if (event_id < Hooks::VEHICLE_EVENT_COUNT)
+                return RegisterBasicBinding<Hooks::VehicleEvents>(this, regtype, event_id, functionRef, shots);
             break;
 
-        case REGTYPE_CREATURE:
-            if (evt < CREATURE_EVENT_COUNT)
+        case Hooks::REGTYPE_BG:
+            if (event_id < Hooks::BG_EVENT_COUNT)
+                return RegisterBasicBinding<Hooks::BGEvents>(this, regtype, event_id, functionRef, shots);
+            break;
+
+        case Hooks::REGTYPE_PACKET:
+            if (event_id < Hooks::PACKET_EVENT_COUNT)
             {
-                if (!sObjectMgr->GetCreatureTemplate(id))
+                if (entry >= NUM_OPCODES)
                 {
-                    luaL_error(L, "Couldn't find a creature with (ID: %d)!", id);
-                    return;
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a creature with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
                 }
-
-                sEluna->CreatureEventBindings->Insert(id, evt, functionRef);
-                return;
+                return RegisterEntryBinding<Hooks::PacketEvents>(this, regtype, entry, event_id, functionRef, shots);
             }
             break;
 
-        case REGTYPE_CREATURE_GOSSIP:
-            if (evt < GOSSIP_EVENT_COUNT)
+        case Hooks::REGTYPE_CREATURE:
+            if (event_id < Hooks::CREATURE_EVENT_COUNT)
             {
-                if (!sObjectMgr->GetCreatureTemplate(id))
+                if (!eObjectMgr->GetCreatureTemplate(entry))
                 {
-                    luaL_error(L, "Couldn't find a creature with (ID: %d)!", id);
-                    return;
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a creature with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
                 }
-
-                sEluna->CreatureGossipBindings->Insert(id, evt, functionRef);
-                return;
+                return RegisterEntryBinding<Hooks::CreatureEvents>(this, regtype, entry, event_id, functionRef, shots);
             }
             break;
 
-        case REGTYPE_GAMEOBJECT:
-            if (evt < GAMEOBJECT_EVENT_COUNT)
+        case Hooks::REGTYPE_CREATURE_UNIQUE:
+            if (event_id < Hooks::CREATURE_EVENT_COUNT)
             {
-                if (!sObjectMgr->GetGameObjectTemplate(id))
+                if (guid.IsEmpty())
                 {
-                    luaL_error(L, "Couldn't find a gameobject with (ID: %d)!", id);
-                    return;
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "guid was 0!");
+                    return 0; // Stack: (empty)
                 }
-
-                sEluna->GameObjectEventBindings->Insert(id, evt, functionRef);
-                return;
+                return RegisterUniqueBinding<Hooks::CreatureEvents>(this, regtype, guid, instanceId, event_id, functionRef, shots);
             }
             break;
 
-        case REGTYPE_GAMEOBJECT_GOSSIP:
-            if (evt < GOSSIP_EVENT_COUNT)
+        case Hooks::REGTYPE_CREATURE_GOSSIP:
+            if (event_id < Hooks::GOSSIP_EVENT_COUNT)
             {
-                if (!sObjectMgr->GetGameObjectTemplate(id))
+                if (!eObjectMgr->GetCreatureTemplate(entry))
                 {
-                    luaL_error(L, "Couldn't find a gameobject with (ID: %d)!", id);
-                    return;
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a creature with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
                 }
-
-                sEluna->GameObjectGossipBindings->Insert(id, evt, functionRef);
-                return;
+                return RegisterEntryBinding<Hooks::GossipEvents>(this, regtype, entry, event_id, functionRef, shots);
             }
             break;
 
-        case REGTYPE_ITEM:
-            if (evt < ITEM_EVENT_COUNT)
+        case Hooks::REGTYPE_GAMEOBJECT:
+            if (event_id < Hooks::GAMEOBJECT_EVENT_COUNT)
             {
-                if (!sObjectMgr->GetItemTemplate(id))
+                if (!eObjectMgr->GetGameObjectTemplate(entry))
                 {
-                    luaL_error(L, "Couldn't find a item with (ID: %d)!", id);
-                    return;
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a gameobject with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
                 }
-
-                sEluna->ItemEventBindings->Insert(id, evt, functionRef);
-                return;
+                return RegisterEntryBinding<Hooks::GameObjectEvents>(this, regtype, entry, event_id, functionRef, shots);
             }
             break;
 
-        case REGTYPE_ITEM_GOSSIP:
-            if (evt < GOSSIP_EVENT_COUNT)
+        case Hooks::REGTYPE_GAMEOBJECT_GOSSIP:
+            if (event_id < Hooks::GOSSIP_EVENT_COUNT)
             {
-                if (!sObjectMgr->GetItemTemplate(id))
+                if (!eObjectMgr->GetGameObjectTemplate(entry))
                 {
-                    luaL_error(L, "Couldn't find a item with (ID: %d)!", id);
-                    return;
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a gameobject with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
                 }
-
-                sEluna->ItemGossipBindings->Insert(id, evt, functionRef);
-                return;
+                return RegisterEntryBinding<Hooks::GossipEvents>(this, regtype, entry, event_id, functionRef, shots);
             }
             break;
 
-        case REGTYPE_PLAYER_GOSSIP:
-            if (evt < GOSSIP_EVENT_COUNT)
+        case Hooks::REGTYPE_SPELL:
+            if (event_id < Hooks::SPELL_EVENT_COUNT)
+                return RegisterEntryBinding<Hooks::SpellEvents>(this, regtype, entry, event_id, functionRef, shots);
+            break;
+
+        case Hooks::REGTYPE_ITEM:
+            if (event_id < Hooks::ITEM_EVENT_COUNT)
             {
-                sEluna->playerGossipBindings->Insert(id, evt, functionRef);
-                return;
+                if (!eObjectMgr->GetItemTemplate(entry))
+                {
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a item with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
+                }
+                return RegisterEntryBinding<Hooks::ItemEvents>(this, regtype, entry, event_id, functionRef, shots);
             }
             break;
 
-        default:
-            luaL_error(L, "Unknown register type (regtype %d, id %d, event %d)", regtype, id, evt);
-            return;
+        case Hooks::REGTYPE_ITEM_GOSSIP:
+            if (event_id < Hooks::GOSSIP_EVENT_COUNT)
+            {
+                if (!eObjectMgr->GetItemTemplate(entry))
+                {
+                    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+                    luaL_error(L, "Couldn't find a item with (ID: %d)!", entry);
+                    return 0; // Stack: (empty)
+                }
+                return RegisterEntryBinding<Hooks::GossipEvents>(this, regtype, entry, event_id, functionRef, shots);
+            }
+            break;
+
+        case Hooks::REGTYPE_PLAYER_GOSSIP:
+            if (event_id < Hooks::GOSSIP_EVENT_COUNT)
+                return RegisterEntryBinding<Hooks::GossipEvents>(this, regtype, entry, event_id, functionRef, shots);
+            break;
+
+        case Hooks::REGTYPE_MAP:
+        case Hooks::REGTYPE_INSTANCE:
+            if (event_id < Hooks::INSTANCE_EVENT_COUNT)
+                return RegisterEntryBinding<Hooks::InstanceEvents>(this, regtype, entry, event_id, functionRef, shots);
+            break;
     }
-    luaL_error(L, "Unknown event type (regtype %d, id %d, event %d)", regtype, id, evt);
+    luaL_unref(L, LUA_REGISTRYINDEX, functionRef);
+    std::ostringstream oss;
+    oss << "regtype " << static_cast<unsigned int>(regtype) << ", event " << event_id << ", entry " << entry << ", guid " <<
+#if defined ELUNA_TRINITY
+        guid.ToString()
+#else
+        guid.GetRawValue()
+#endif
+        << ", instance " << instanceId;
+    luaL_error(L, "Unknown event type (%s)", oss.str().c_str());
+    return 0;
 }
 
-void Eluna::ElunaBind::Clear()
+void Eluna::UpdateEluna(uint32 diff)
 {
-    for (ElunaEntryMap::iterator itr = Bindings.begin(); itr != Bindings.end(); ++itr)
-    {
-        for (ElunaBindingMap::const_iterator it = itr->second.begin(); it != itr->second.end(); ++it)
-            luaL_unref(sEluna->L, LUA_REGISTRYINDEX, it->second);
-        itr->second.clear();
-    }
-    Bindings.clear();
+    if (reload && sElunaLoader->GetCacheState() == SCRIPT_CACHE_READY)
+#if defined ELUNA_TRINITY
+        if (GetQueryProcessor().Empty())
+#endif
+            _ReloadEluna();
+
+    eventMgr->UpdateProcessors(diff);
+#if defined ELUNA_TRINITY
+    GetQueryProcessor().ProcessReadyCallbacks();
+#endif
 }
 
-void Eluna::ElunaBind::Insert(uint32 entryId, uint32 eventId, int funcRef)
+/*
+ * Cleans up the stack, effectively undoing all Push calls and the Setup call.
+ */
+void Eluna::CleanUpStack(int number_of_arguments)
 {
-    if (Bindings[entryId][eventId])
+    // Stack: event_id, [arguments]
+
+    lua_pop(L, number_of_arguments + 1); // Add 1 because the caller doesn't know about `event_id`.
+    // Stack: (empty)
+
+#if !defined TRACKABLE_PTR_NAMESPACE
+    if (event_level == 0)
+        InvalidateObjects();
+#endif
+}
+
+/*
+ * Call a single event handler that was put on the stack with `Setup` and removes it from the stack.
+ *
+ * The caller is responsible for keeping track of how many times this should be called.
+ */
+int Eluna::CallOneFunction(int number_of_functions, int number_of_arguments, int number_of_results)
+{
+    ++number_of_arguments; // Caller doesn't know about `event_id`.
+    ASSERT(number_of_functions > 0 && number_of_arguments > 0 && number_of_results >= 0);
+    // Stack: event_id, [arguments], [functions]
+
+    int functions_top        = lua_gettop(L);
+    int first_function_index = functions_top - number_of_functions + 1;
+    int arguments_top        = first_function_index - 1;
+    int first_argument_index = arguments_top - number_of_arguments + 1;
+
+    // Copy the arguments from the bottom of the stack to the top.
+    for (int argument_index = first_argument_index; argument_index <= arguments_top; ++argument_index)
     {
-        luaL_error(sEluna->L, "A function is already registered for entry (%d) event (%d)", entryId, eventId);
-        luaL_unref(sEluna->L, LUA_REGISTRYINDEX, funcRef); // free the unused ref
+        lua_pushvalue(L, argument_index);
+    }
+    // Stack: event_id, [arguments], [functions], event_id, [arguments]
+
+    ExecuteCall(number_of_arguments, number_of_results);
+    --functions_top;
+    // Stack: event_id, [arguments], [functions - 1], [results]
+
+    return functions_top + 1; // Return the location of the first result (if any exist).
+}
+
+CreatureAI* Eluna::GetAI(Creature* creature)
+{
+    for (int i = 1; i < Hooks::CREATURE_EVENT_COUNT; ++i)
+    {
+        Hooks::CreatureEvents event_id = (Hooks::CreatureEvents)i;
+
+        typedef EntryKey<Hooks::CreatureEvents> EKey;
+        typedef UniqueObjectKey<Hooks::CreatureEvents> UKey;
+
+        auto entryKey = EKey(event_id, creature->GetEntry());
+        auto uniqueKey = UKey(event_id, creature->GET_GUID(), creature->GetInstanceId());
+
+        auto CreatureEBindings = GetBinding<EKey>(Hooks::REGTYPE_CREATURE);
+        auto CreatureUBindings = GetBinding<UKey>(Hooks::REGTYPE_CREATURE_UNIQUE);
+
+        if (CreatureEBindings->HasBindingsFor(entryKey) ||
+            CreatureUBindings->HasBindingsFor(uniqueKey))
+            return new ElunaCreatureAI(creature);
+    }
+
+    return NULL;
+}
+
+InstanceData* Eluna::GetInstanceData(Map* map)
+{
+    for (int i = 1; i < Hooks::INSTANCE_EVENT_COUNT; ++i)
+    {
+        Hooks::InstanceEvents event_id = (Hooks::InstanceEvents)i;
+
+        typedef EntryKey<Hooks::InstanceEvents> Key;
+
+        auto key = Key(event_id, map->GetId());
+
+        auto MapBindings = GetBinding<Key>(Hooks::REGTYPE_MAP);
+        auto InstanceBindings = GetBinding<Key>(Hooks::REGTYPE_INSTANCE);
+
+        if (MapBindings->HasBindingsFor(key) ||
+            InstanceBindings->HasBindingsFor(key))
+            return new ElunaInstanceAI(map);
+    }
+
+    return NULL;
+}
+
+bool Eluna::HasInstanceData(Map const* map)
+{
+    if (!map->Instanceable())
+        return continentDataRefs.find(map->GetId()) != continentDataRefs.end();
+    else
+        return instanceDataRefs.find(map->GetInstanceId()) != instanceDataRefs.end();
+}
+
+void Eluna::CreateInstanceData(Map const* map)
+{
+    ASSERT(lua_istable(L, -1));
+    int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    if (!map->Instanceable())
+    {
+        uint32 mapId = map->GetId();
+
+        // If there's another table that was already stored for the map, unref it.
+        auto mapRef = continentDataRefs.find(mapId);
+        if (mapRef != continentDataRefs.end())
+        {
+            luaL_unref(L, LUA_REGISTRYINDEX, mapRef->second);
+        }
+
+        continentDataRefs[mapId] = ref;
     }
     else
-        Bindings[entryId][eventId] = funcRef;
-}
-
-EventMgr::LuaEvent::LuaEvent(EventProcessor* _events, int _funcRef, uint32 _delay, uint32 _calls, Object* _obj) :
-    events(_events), funcRef(_funcRef), delay(_delay), calls(_calls), obj(_obj)
-{
-    hasObject = _obj;
-    if (_events)
-        sEluna->m_EventMgr.LuaEvents[_events].insert(this); // Able to access the event if we have the processor
-}
-
-EventMgr::LuaEvent::~LuaEvent()
-{
-    if (events)
     {
-        // Attempt to remove the pointer from LuaEvents
-        EventMgr::EventMap::const_iterator it = sEluna->m_EventMgr.LuaEvents.find(events); // Get event set
-        if (it != sEluna->m_EventMgr.LuaEvents.end())
-            sEluna->m_EventMgr.LuaEvents[events].erase(this); // Remove pointer
+        uint32 instanceId = map->GetInstanceId();
+
+        // If there's another table that was already stored for the instance, unref it.
+        auto instRef = instanceDataRefs.find(instanceId);
+        if (instRef != instanceDataRefs.end())
+        {
+            luaL_unref(L, LUA_REGISTRYINDEX, instRef->second);
+        }
+
+        instanceDataRefs[instanceId] = ref;
     }
-    luaL_unref(sEluna->L, LUA_REGISTRYINDEX, funcRef); // Free lua function ref
 }
 
-bool EventMgr::LuaEvent::Execute(uint64 time, uint32 diff)
+/*
+ * Unrefs the instanceId related events and data
+ * Does all required actions for when an instance is freed.
+ */
+void Eluna::FreeInstanceId(uint32 instanceId)
 {
-    if (hasObject && !obj) // interrupt event if object doesnt exist anymore and should exist.
-        return true;
-    if (calls != 1)
-        events->AddEvent(this, events->CalculateTime(delay)); // Reschedule before calling incase RemoveEvents used
-    sEluna->BeginCall(funcRef);
-    sEluna->Push(sEluna->L, funcRef);
-    sEluna->Push(sEluna->L, delay);
-    sEluna->Push(sEluna->L, calls);
-    sEluna->Push(sEluna->L, obj);
-    sEluna->ExecuteCall(4, 0);
-    return !(!calls || --calls); // Destory (true) event if not run
-}
-
-// Lua taxi helper functions
-uint32 LuaTaxiMgr::nodeId = 500;
-void LuaTaxiMgr::StartTaxi(Player* player, uint32 pathid)
-{
-    if (pathid >= sTaxiPathNodesByPath.size())
-        return;
-
-    TaxiPathNodeList const& path = sTaxiPathNodesByPath[pathid];
-    if (path.size() < 2)
-        return;
-
-    std::vector<uint32> nodes;
-    nodes.resize(2);
-    nodes[0] = path[0].index;
-    nodes[1] = path[path.size() - 1].index;
-
-    player->ActivateTaxiPathTo(nodes);
-}
-
-uint32 LuaTaxiMgr::AddPath(std::list<TaxiPathNodeEntry> nodes, uint32 mountA, uint32 mountH, uint32 price, uint32 pathId)
-{
-    /*
-    if (nodes.size() < 2)
-        return 0;
-    if (!pathId)
-        pathId = sTaxiPathNodesByPath.size();
-    if (sTaxiPathNodesByPath.size() <= pathId)
-        sTaxiPathNodesByPath.resize(pathId + 1);
-    sTaxiPathNodesByPath[pathId].clear();
-    sTaxiPathNodesByPath[pathId].resize(nodes.size());
-    uint32 startNode = nodeId;
-    uint32 index = 0;
-    for (std::list<TaxiPathNodeEntry>::const_iterator it = nodes.begin(); it != nodes.end(); ++it)
+    for (int i = 1; i < Hooks::INSTANCE_EVENT_COUNT; ++i)
     {
-        TaxiPathNodeEntry entry = *it;
-        entry.path = pathId;
-        TaxiNodesEntry* nodeEntry = new TaxiNodesEntry();
-        nodeEntry->ID = index;
-        nodeEntry->map_id = entry.mapid;
-        nodeEntry->MountCreatureID[0] = mountH;
-        nodeEntry->MountCreatureID[1] = mountA;
-        nodeEntry->x = entry.x;
-        nodeEntry->y = entry.y;
-        nodeEntry->z = entry.z;
-        sTaxiNodesStore.SetEntry(nodeId, nodeEntry);
-        entry.index = nodeId++;
-        sTaxiPathNodesByPath[pathId].set(index++, TaxiPathNodePtr(new TaxiPathNodeEntry(entry)));
+        typedef EntryKey<Hooks::InstanceEvents> Key;
+
+        auto key = Key((Hooks::InstanceEvents)i, instanceId);
+
+        auto MapEventBindings = GetBinding<Key>(Hooks::REGTYPE_MAP);
+        auto InstanceEventBindings = GetBinding<Key>(Hooks::REGTYPE_INSTANCE);
+
+        if (MapEventBindings->HasBindingsFor(key))
+            MapEventBindings->Clear(key);
+
+        if (InstanceEventBindings->HasBindingsFor(key))
+            InstanceEventBindings->Clear(key);
+
+        if (instanceDataRefs.find(instanceId) != instanceDataRefs.end())
+        {
+            luaL_unref(L, LUA_REGISTRYINDEX, instanceDataRefs[instanceId]);
+            instanceDataRefs.erase(instanceId);
+        }
     }
-    if (startNode >= nodeId)
-        return 0;
-    sTaxiPathSetBySource[startNode][nodeId - 1] = TaxiPathBySourceAndDestination(pathId, price);
-    return pathId;
-    */
-    return 0;
+}
+
+void Eluna::PushInstanceData(ElunaInstanceAI* ai, bool incrementCounter)
+{
+    // Check if the instance data is missing (i.e. someone reloaded Eluna).
+    if (!HasInstanceData(ai->instance))
+        ai->Reload();
+
+    // Get the instance data table from the registry.
+    if (!ai->instance->Instanceable())
+        lua_rawgeti(L, LUA_REGISTRYINDEX, continentDataRefs[ai->instance->GetId()]);
+    else
+        lua_rawgeti(L, LUA_REGISTRYINDEX, instanceDataRefs[ai->instance->GetInstanceId()]);
+
+    ASSERT(lua_istable(L, -1));
+
+    if (incrementCounter)
+        ++push_counter;
 }

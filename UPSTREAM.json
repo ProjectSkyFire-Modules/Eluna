@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/ElunaLuaEngine/Eluna",
+  "revision": "f7fa5d8a026da767ed960098ed7ab3df91b6b228",
+  "branch": "master",
+  "integration_status": "Current runtime and native SkyFire hook adapters integrated for test deployment"
+}

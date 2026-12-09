@@ -5,6 +5,7 @@
 
 add_subdirectory(dep/lualib)
 target_link_libraries(modules mod_eluna_lua)
+target_compile_definitions(modules PRIVATE ELUNA_TRINITY ELUNA_SKYFIRE ELUNA_EXPANSION=4)
 
 # Keep asset staging owned by the module rather than the game target.
 if(WIN32)

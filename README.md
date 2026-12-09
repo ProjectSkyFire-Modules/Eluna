@@ -2,8 +2,8 @@
 
 This separate project owns the optional Eluna runtime: Lua engine sources,
 Lua dependency, configuration, example scripts, extensions, and installation.
-The core has no Eluna build definition or startup call. The module registers a
-WorldScript through the normal generated module loader.
+The core has no Eluna build definition or startup call. The module registers
+its bridges through the normal generated module loader.
 
 ## Add to a core checkout
 
@@ -21,9 +21,8 @@ For a compatible core without that submodule, clone it manually:
 git clone https://github.com/ProjectSkyFire-Modules/Eluna.git modules/mod-eluna
 ```
 
-This requires the SkyFire module extraction changes: module-owned CMake hooks,
-removal of the built-in Eluna startup, and the public database field-type
-accessor. Older cores with built-in Eluna cannot use this as a drop-in module.
+This requires the companion SkyFire integration for global script providers,
+map lifecycle hooks, module-owned object data, and native query metadata. Older cores with built-in Eluna cannot use this as a drop-in module.
 This is a compiled worldserver module, not a separate server daemon.
 
 ## Build and install
@@ -58,8 +57,15 @@ section so its values override the old settings.
 Restart worldserver to enable or disable the runtime. Config reload reloads the
 module config and dispatches the existing Lua config event, but does not tear
 down or create the Lua engine mid-session. Script-path changes take effect on
-the next engine restart. This extraction preserves the existing Lua API and
-hook coverage; it does not add new gameplay hooks.
+the next engine restart. The engine now follows the current upstream multistate architecture. World
+and map callbacks run in their respective Lua states. See
+[SkyFire API differences](SKYFIRE_API_LIMITATIONS.md) for MoP backend differences.
+The upstream revision is recorded in UPSTREAM.json.
+
+The upgrade is deployed on the test server. The Release build, 71 core tests,
+and isolated Lua startup, GUID, query, timer, reload, and bot-login checks pass.
+Native SkyFire hook adapters are included. Backend differences are documented
+in SKYFIRE_API_LIMITATIONS.md.
 
 ## Validation
 
