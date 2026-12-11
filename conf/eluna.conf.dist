@@ -13,3 +13,7 @@ Eluna.Enabled = 0
 # Relative paths retain the existing worldserver working-directory behavior.
 # On Linux, use the absolute installed path if running outside the config folder.
 Eluna.ScriptPath = "lua_scripts"
+
+# Module-owned RBAC defaults: 0 player, 1 moderator, 2 GM, 3 administrator,
+# 4 explicit grants only. Account grants/denials use .rbac and local permission files.
+Eluna.RBAC.Reload = 3

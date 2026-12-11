@@ -13,6 +13,9 @@
 #include "ElunaLoader.h"
 #include <algorithm> // std::transform
 #include <cstdlib> // strtol
+#if defined ELUNA_SKYFIRE
+#include "ElunaRBAC.h"
+#endif
 
 using namespace Hooks;
 
@@ -75,13 +78,24 @@ void Eluna::OnLearnSpell(Player* pPlayer, uint32 spellId)
 bool Eluna::OnCommand(Player* player, const char* text)
 {
     // If from console, player is NULL
+#if defined ELUNA_SKYFIRE
+    if (sElunaConfig->IsReloadCommandEnabled())
+#else
     if (sElunaConfig->IsReloadCommandEnabled() && (!player || player->GetSession()->GetSecurity() >= sElunaConfig->GetReloadSecurityLevel()))
+#endif
     {
         std::string reload = text;
         std::transform(reload.begin(), reload.end(), reload.begin(), ::tolower);
         const std::string reload_command = "reload eluna";
         if (reload.find(reload_command) == 0)
         {
+#if defined ELUNA_SKYFIRE
+            if (player && !player->GetSession()->HasPermission(ElunaRBAC::RELOAD))
+            {
+                ChatHandler(player->GetSession()).SendSysMessage("You do not have permission to reload Eluna.");
+                return false;
+            }
+#endif
             int mapId = RELOAD_ALL_STATES;
             std::string args = reload.substr(reload_command.length());
             if (!args.empty())

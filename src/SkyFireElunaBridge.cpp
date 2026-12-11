@@ -1,3 +1,4 @@
+#include "ElunaRBAC.h"
 #include "SkyFireElunaBridge.h"
 #include "LuaEngine.h"
 #include "ElunaConfig.h"
@@ -63,6 +64,7 @@ public:
         std::lock_guard<std::recursive_mutex> lock(stateMutex);
         auto path = std::filesystem::path(sConfigMgr->GetFilename()).parent_path() / "eluna.conf";
         sConfigMgr->LoadMore(path.string().c_str());
+        ElunaRBAC::Register();
         bool wasEnabled = SkyFireWorldEluna() != nullptr;
         if (!reload)
         {

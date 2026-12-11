@@ -74,3 +74,11 @@ assets. For runtime acceptance, enable the module, confirm the startup smoke
 message, exercise a timed/world event, reload configuration, and restart with
 the module disabled. Run a separate core build with MODULES=OFF to verify the
 standalone boundary.
+
+## Command permissions
+
+Commands register their own RBAC IDs at runtime; no auth SQL is needed. Defaults are set by the `Eluna.RBAC.*` options in this module's config. Each command can be granted or denied independently using the normal `.rbac account` commands. Overrides are saved in `mod-eluna.permissions` under `ModuleRBAC.StatePath` (default: `module_rbac` beside worldserver.conf). Keep this directory writable by worldserver, private, and backed up. Use one state directory per worldserver process. `.reload rbac` reloads these files; changing the state directory requires a restart.
+
+- `10200`: `reload eluna` (default security 3).
+
+IDs ending in 90-93 are module default-role bundles. Revoking an account override returns the command to its configured default. Explicit denies override default roles. Console remains controlled by each command's existing console setting. Never reuse IDs for different commands.
