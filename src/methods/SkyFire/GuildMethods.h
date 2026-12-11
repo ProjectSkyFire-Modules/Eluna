@@ -27,7 +27,7 @@ namespace LuaGuild
         int tbl = lua_gettop(E->L);
         uint32 i = 0;
 
-        std::lock_guard<std::mutex> lock(*HashMapHolder<Player>::GetLock());
+        std::lock_guard lock(*HashMapHolder<Player>::GetLock());
         const HashMapHolder<Player>::MapType& m = eObjectAccessor()GetPlayers();
         for (HashMapHolder<Player>::MapType::const_iterator it = m.begin(); it != m.end(); ++it)
         {
