@@ -7,10 +7,22 @@
 #ifndef _ELUNA_SCRIPT_PATH_H
 #define _ELUNA_SCRIPT_PATH_H
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <string_view>
 #include <system_error>
+
+// Path of a script relative to the script folder root: the root prefix and the '/' after it removed.
+// root must be the folder the scan started from, after any `~` expansion. Cut by length, not by
+// comparing text: scanned paths use forward slashes while a configured Windows root may use backslashes.
+inline std::string_view ElunaScriptRelativePath(std::string_view root, std::string_view fullpath)
+{
+    fullpath.remove_prefix(std::min(root.size(), fullpath.size()));
+    while (!fullpath.empty() && fullpath.front() == '/')
+        fullpath.remove_prefix(1);
+    return fullpath;
+}
 
 // Map id for a script, from its path relative to the script folder ('/'-separated).
 // A first-level folder named by a whole integer of -1 or more limits the script to that map;

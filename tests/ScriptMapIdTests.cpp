@@ -19,6 +19,16 @@ namespace
             ++failures;
         }
     }
+
+    void ExpectRelative(std::string_view root, std::string_view fullpath, std::string_view expected)
+    {
+        std::string_view actual = ElunaScriptRelativePath(root, fullpath);
+        if (actual != expected)
+        {
+            std::cerr << "FAIL: " << root << " + " << fullpath << " -> " << actual << ", expected " << expected << '\n';
+            ++failures;
+        }
+    }
 }
 
 int main()
@@ -41,6 +51,14 @@ int main()
     Expect("-2/boss.lua", -1);
     Expect("99999999999/boss.lua", -1);
     Expect("/boss.lua", -1);
+
+    // the scan root is the expanded folder, so a `~` in the configured path does not shift the cut
+    ExpectRelative("/home/wow/lua_scripts", "/home/wow/lua_scripts/530/boss.lua", "530/boss.lua");
+    ExpectRelative("/home/wow/lua_scripts", "/home/wow/lua_scripts/welcome.lua", "welcome.lua");
+    ExpectRelative("lua_scripts", "lua_scripts/0/boss.lua", "0/boss.lua");
+    ExpectRelative("lua_scripts/", "lua_scripts/0/boss.lua", "0/boss.lua");
+    ExpectRelative("C:\\wow\\lua_scripts", "C:/wow/lua_scripts/0/boss.lua", "0/boss.lua");
+    Expect(ElunaScriptRelativePath("/home/wow/lua_scripts", "/home/wow/lua_scripts/530/boss.lua"), 530);
 
     if (failures)
         return 1;
