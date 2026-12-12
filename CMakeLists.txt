@@ -7,6 +7,12 @@ add_subdirectory(dep/lualib)
 target_link_libraries(modules mod_eluna_lua)
 target_compile_definitions(modules PRIVATE ELUNA_TRINITY ELUNA_SKYFIRE ELUNA_EXPANSION=4)
 
+if(SKYFIRE_BUILD_TESTS)
+  add_executable(eluna_script_map_id_tests tests/ScriptMapIdTests.cpp)
+  target_include_directories(eluna_script_map_id_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  add_test(NAME eluna_script_map_id_tests COMMAND eluna_script_map_id_tests)
+endif()
+
 # Keep asset staging owned by the module rather than the game target.
 if(WIN32)
   if(MSVC)
