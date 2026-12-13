@@ -9,11 +9,11 @@
 #include "ElunaCompat.h"
 #include "ElunaConfig.h"
 #include "ElunaLoader.h"
+#include "ElunaScriptPath.h"
 #include "ElunaUtility.h"
 #include <fstream>
 #include <sstream>
 #include <thread>
-#include <charconv>
 
 #if defined USING_BOOST && !defined ELUNA_SKYFIRE
 #include <boost/filesystem.hpp>
@@ -137,7 +137,7 @@ void ElunaLoader::LoadScripts()
     m_requirecPath.clear();
 
     // read and compile all scripts
-    ReadFiles(L, lua_folderpath);
+    ReadFiles(L, lua_folderpath, lua_folderpath);
 
     // close temporary Lua state
     lua_close(L);
@@ -172,10 +172,9 @@ int ElunaLoader::LoadBytecodeChunk(lua_State* /*L*/, uint8* bytes, size_t len, B
 }
 
 // Finds lua script files from given path (including subdirectories) and pushes them to scripts
-void ElunaLoader::ReadFiles(lua_State* L, std::string path)
+// root is the script folder after `~` expansion; map ids are read from paths relative to it
+void ElunaLoader::ReadFiles(lua_State* L, std::string path, const std::string& root)
 {
-    std::string lua_folderpath = sElunaConfig->GetConfig(CONFIG_ELUNA_SCRIPT_PATH);
-
     ELUNA_LOG_DEBUG("[Eluna]: ReadFiles from path `%s`", path.c_str());
 
     fs::path someDir(path);
@@ -209,25 +208,13 @@ void ElunaLoader::ReadFiles(lua_State* L, std::string path)
             // load subfolder
             if (fs::is_directory(dir_iter->status()))
             {
-                ReadFiles(L, fullpath);
+                ReadFiles(L, fullpath, root);
                 continue;
             }
 
             if (fs::is_regular_file(dir_iter->status()))
             {
-                // default to all maps
-                int32 mapId = -1;
-
-                // strip base folder path and trailing slash from fullpath
-                std::string subfolder = dir_iter->path().generic_string();
-                subfolder = subfolder.erase(0, lua_folderpath.size() + 1);
-
-                // convert subfolder name to an integer
-                auto [ptr, ec] = std::from_chars(subfolder.data(), subfolder.data() + subfolder.size(), mapId);
-
-                // default to all maps on invalid map id or map id less than -1
-                if (ec == std::errc::invalid_argument || ec == std::errc::result_out_of_range || mapId < -1)
-                    mapId = -1;
+                int32 mapId = ElunaScriptMapId(ElunaScriptRelativePath(root, fullpath));
 
                 // was file, try add
                 std::string filename = dir_iter->path().filename().generic_string();
